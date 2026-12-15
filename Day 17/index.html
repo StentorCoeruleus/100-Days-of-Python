@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quiz Game</title>
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #1e1e1e;
+      font-family: Consolas, "Courier New", monospace;
+    }
+    #terminal {
+      width: 90%;
+      max-width: 800px;
+      height: 80vh;
+      overflow-y: auto;
+      background: #0c0c0c;
+      color: #cccccc;
+      padding: 16px;
+      border-radius: 6px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+      font-size: 15px;
+      line-height: 1.4;
+      cursor: text;
+      box-sizing: border-box;
+    }
+    #output {
+      white-space: pre-wrap;
+      word-wrap: break-word;
+    }
+    #stdin {
+      background: transparent;
+      border: none;
+      outline: none;
+      color: #4ec9b0;
+      font: inherit;
+      width: 60%;
+      padding: 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="terminal">
+    <span id="output">Loading Python...&#10;</span><input id="stdin" autocomplete="off" spellcheck="false" hidden>
+  </div>
+
+  <!-- ===================== PYTHON CODE ===================== -->
+  <script type="text/python" id="python-code">
+# ---------- Terminal input (replaces the built-in input()) ----------
+# Browsers can't pause a program to wait for typing, so input() becomes
+# an async function. Call it with: await input("prompt")
+async def input(prompt=""):
+    print(prompt, end="", flush=True)
+    return await read_line()
+
+
+# ---------- question_model.py ----------
+class Question:
+    def __init__(self, text, answer):
+        self.text = text
+        self.answer = answer
+
+
+# ---------- data.py ----------
+question_data = [
+    {"text": "A slug's blood is green.", "answer": "True"},
+    {"text": "The loudest animal is the African Elephant.", "answer": "False"},
+    {"text": "Approximately one quarter of human bones are in the feet.", "answer": "True"},
+    {"text": "The total surface area of human lungs is the size of a football pitch.", "answer": "True"},
+    {"text": "In West Virginia, USA, if you accidentally hit an animal with your car, you are free to take it home to eat.", "answer": "True"},
+    {"text": "In London, UK, if you happen to die in the House of Parliament, you are entitled to a state funeral.", "answer": "False"},
+    {"text": "It is illegal to pee in the Ocean in Portugal.", "answer": "True"},
+    {"text": "You can lead a cow down stairs but not up stairs.", "answer": "False"},
+    {"text": "Google was originally called 'Backrub'.", "answer": "True"},
+    {"text": "Buzz Aldrin's mother's maiden name was 'Moon'.", "answer": "True"},
+    {"text": "No piece of square dry paper can be folded in half more than 7 times.", "answer": "False"},
+    {"text": "A few ounces of chocolate can kill a small dog.", "answer": "True"}
+]
+
+
+# ---------- quiz_brain.py ----------
+class QuizBrain:
+    def __init__(self, q_list):
+        self.question_number = 0
+        self.question_list = q_list
+        self.score = 0
+
+    def still_has_questions(self):
+        return self.question_number < len(self.question_list)
+
+    async def next_question(self):
+        question = self.question_list[self.question_number]
+        self.question_number += 1
+        user_answer = await input(f"Q{self.question_number}: {question.text} (True/False)\n")
+        self.check_answer(user_answer, question.answer)
+
+    def check_answer(self, user_answer, correct_answer):
+        if user_answer.strip().lower() == correct_answer.lower():
+            print("Correct!")
+            self.score += 1
+        else:
+            print(f"That's incorrect. The answer was {correct_answer}")
+        print(f"Your current score is {self.score}/{self.question_number}\n")
+
+
+# ---------- main.py ----------
+question_bank = []
+
+for question in question_data:
+    new_question = Question(question["text"], question["answer"])
+    question_bank.append(new_question)
+
+quiz = QuizBrain(question_bank)
+while quiz.still_has_questions():
+    await quiz.next_question()
+
+print(f"Finish! Your final score is {quiz.score}/{len(question_bank)}", flush=True)
+  </script>
+  <!-- ======================================================= -->
+
+  <script>
+    const terminal = document.getElementById("terminal");
+    const output = document.getElementById("output");
+    const stdin = document.getElementById("stdin");
+
+    // Add text to the terminal and keep it scrolled to the bottom
+    function writeOut(text) {
+      output.textContent += text;
+      terminal.scrollTop = terminal.scrollHeight;
+    }
+
+    // Wait for the user to type a line and press Enter
+    function readLine() {
+      return new Promise((resolve) => {
+        stdin.hidden = false;
+        stdin.value = "";
+        stdin.focus();
+        terminal.scrollTop = terminal.scrollHeight;
+        stdin.onkeydown = (event) => {
+          if (event.key === "Enter") {
+            const text = stdin.value;
+            writeOut(text + "\n");
+            stdin.hidden = true;
+            stdin.onkeydown = null;
+            resolve(text);
+          }
+        };
+      });
+    }
+
+    // Clicking anywhere in the terminal focuses the input
+    terminal.addEventListener("click", () => {
+      if (!stdin.hidden) stdin.focus();
+    });
+
+    async function main() {
+      const pyodide = await loadPyodide();
+      output.textContent = "";
+
+      // Send Python's print() output to the terminal
+      const decoder = new TextDecoder();
+      const handler = {
+        write: (buffer) => {
+          writeOut(decoder.decode(buffer, { stream: true }));
+          return buffer.length;
+        },
+      };
+      pyodide.setStdout(handler);
+      pyodide.setStderr(handler);
+
+      // Make the JavaScript readLine function available to Python
+      pyodide.globals.set("read_line", readLine);
+
+      const code = document.getElementById("python-code").textContent;
+      try {
+        await pyodide.runPythonAsync(code);
+      } catch (error) {
+        writeOut("\n" + error.message);
+      }
+    }
+
+    main();
+  </script>
+</body>
+</html>
