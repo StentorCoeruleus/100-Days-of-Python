@@ -19,6 +19,7 @@ I'm teaching myself Python as part of my move into software development. Each pr
 | 14 | [Higher or Lower](Day%2014/Higher%20or%20Lower%20Project) | Beginner section final project: lists of dictionaries, `random.choice()`, nested functions, debugging edge cases | [▶️ Play](https://stentorcoeruleus.github.io/100-Days-of-Python/Day%2014/Higher%20or%20Lower%20Project/) |
 | 15 | [Coffee Machine](Day%2015/Coffee%20Machine%20Project) | Intermediate section: nested dictionaries, `try`/`except` input validation, `:.2f` money formatting, type hints | [▶️ Play](https://stentorcoeruleus.github.io/100-Days-of-Python/Day%2015/Coffee%20Machine%20Project/) |
 | 16 | [Coffee Machine (OOP)](Day%2016) | Intermediate section: classes and objects, attributes and methods, importing classes from modules, reading documentation | [▶️ Play](https://stentorcoeruleus.github.io/100-Days-of-Python/Day%2016/) |
+| 17 | [Quiz Game](Day%2017) | Intermediate section: creating your own classes, `__init__` and attributes, methods, building a list of objects | [▶️ Play](https://stentorcoeruleus.github.io/100-Days-of-Python/Day%2017/) |
 
 ---
 
