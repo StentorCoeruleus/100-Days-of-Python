@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 18 - Hirst Painting</title>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.29.3/full/pyodide.js"></script>
+<style>
+  body {
+    margin: 0;
+    min-height: 100vh;
+    box-sizing: border-box;
+    padding: 24px 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: #eeeeec;
+    color: #222;
+  }
+  h1 { margin: 0; font-size: 1.4rem; }
+  #stage {
+    position: relative;
+    width: 100%;
+    max-width: 600px;
+    background: white;
+    box-shadow: 0 2px 14px rgba(0, 0, 0, 0.15);
+  }
+  #stage canvas { display: block; width: 100%; height: auto; }
+  #stage #sprites { position: absolute; inset: 0; height: 100%; }
+  #controls { display: flex; align-items: center; gap: 12px; }
+  button {
+    font: inherit;
+    padding: 8px 16px;
+    border: 1px solid #888;
+    border-radius: 6px;
+    background: white;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #status { color: #555; }
+  #error { margin: 0; max-width: 600px; color: #a00; font-size: 0.85rem; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Day 18 - Hirst Painting</h1>
+
+<div id="stage">
+  <canvas id="drawing"></canvas>
+  <canvas id="sprites"></canvas>
+</div>
+
+<div id="controls">
+  <button id="again" disabled>Paint again</button>
+  <span id="status">Loading Python... (the first visit can take a few seconds)</span>
+</div>
+<pre id="error"></pre>
+
+<!--
+  A small browser stand-in for Python's turtle module (the real one needs
+  tkinter, which browsers don't have). It records what each turtle does,
+  and the JavaScript further down replays those steps on the canvas.
+-->
+<script type="text/x-python" id="turtle-shim">
+import json
+import math
+
+__all__ = ["Turtle", "Pen", "Screen", "TurtleGraphicsError", "colormode",
+           "done", "mainloop", "exitonclick"]
+
+
+class TurtleGraphicsError(Exception):
+    pass
+
+
+_events = []
+_colormode = 1.0
+_screen = None
+_default_turtle = None
+
+_SHAPES = ["classic", "arrow", "turtle", "circle", "square", "triangle"]
+_SPEEDS = {"fastest": 0, "fast": 10, "normal": 6, "slow": 3, "slowest": 1}
+
+# Tk colour names with numbers aren't valid CSS, so the common ones are listed here.
+_TK_COLOURS = {
+    "azure1": "#f0ffff", "azure2": "#e0eeee", "azure3": "#c1cdcd", "azure4": "#838b8b",
+    "gray1": "#030303", "gray25": "#404040", "gray50": "#7f7f7f", "gray75": "#bfbfbf",
+    "red1": "#ff0000", "red2": "#ee0000", "red3": "#cd0000", "red4": "#8b0000",
+    "green1": "#00ff00", "green2": "#00ee00", "green3": "#00cd00", "green4": "#008b00",
+    "blue1": "#0000ff", "blue2": "#0000ee", "blue3": "#0000cd", "blue4": "#00008b",
+    "gold1": "#ffd700", "gold2": "#eec900", "gold3": "#cdad00", "gold4": "#8b7500",
+}
+
+
+def _record(kind, **data):
+    data["t"] = kind
+    _events.append(data)
+
+
+def _colour_from_args(args):
+    if len(args) == 1:
+        return args[0]
+    if len(args) == 3:
+        return tuple(args)
+    raise TurtleGraphicsError(f"bad color arguments: {args}")
+
+
+def _css(colour):
+    """Turn a turtle colour (name or r, g, b tuple) into a CSS colour."""
+    if isinstance(colour, str):
+        name = colour.replace(" ", "").lower()
+        if name in _TK_COLOURS:
+            return _TK_COLOURS[name]
+        if name.startswith("#"):
+            return name
+        return name.rstrip("0123456789") or name
+    try:
+        r, g, b = colour
+    except (TypeError, ValueError):
+        raise TurtleGraphicsError(f"bad color arguments: {colour!r}")
+    if not all(0 <= c <= _colormode for c in (r, g, b)):
+        raise TurtleGraphicsError(f"bad color sequence: {colour!r}")
+    if _colormode == 1.0:
+        r, g, b = (c * 255 for c in (r, g, b))
+    return "rgb({}, {}, {})".format(*(round(c) for c in (r, g, b)))
+
+
+class _Screen:
+    def __init__(self):
+        self._bg = "white"
+
+    def colormode(self, cmode=None):
+        global _colormode
+        if cmode is None:
+            return _colormode
+        if cmode == 1.0:
+            _colormode = 1.0
+        elif cmode == 255:
+            _colormode = 255
+
+    def bgcolor(self, *args):
+        if not args:
+            return self._bg
+        self._bg = _colour_from_args(args)
+        _record("bg", c=_css(self._bg))
+
+    def setup(self, width=0.5, height=0.75, startx=None, starty=None):
+        # Pixel sizes are used; fractions of the monitor keep the default canvas.
+        if isinstance(width, int) and isinstance(height, int) and width > 1 and height > 1:
+            _record("setup", w=width, h=height)
+
+    def title(self, text):
+        _record("title", text=str(text))
+
+    def tracer(self, n=None, delay=None):
+        if n is not None:
+            _record("tracer", n=n)
+
+    def update(self):
+        _record("update")
+
+    def exitonclick(self):
+        pass
+
+    def mainloop(self):
+        pass
+
+    def bye(self):
+        pass
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        raise AttributeError(
+            f"'Screen' has no attribute '{name}' "
+            "(this browser version of turtle only supports the basic drawing commands)"
+        )
+
+
+def Screen():
+    global _screen
+    if _screen is None:
+        _screen = _Screen()
+    return _screen
+
+
+class Turtle:
+    _count = 0
+
+    def __init__(self, shape="classic", visible=True):
+        Screen()
+        Turtle._count += 1
+        self._id = Turtle._count
+        self._x = 0.0
+        self._y = 0.0
+        self._heading = 0.0
+        self._pen_is_down = True
+        self._pen_colour = "black"
+        self._fill_colour = "black"
+        self._pensize = 1
+        self._speed = 3
+        self._shape = shape
+        self._visible = visible
+        _record("new", id=self._id, shape=shape, visible=visible,
+                pen=_css("black"), fill=_css("black"), speed=3)
+
+    def _state(self, **changes):
+        _record("state", id=self._id, s=changes)
+
+    # ----- movement -----
+    def _move_to(self, x, y):
+        _record("move", id=self._id, x=x, y=y, pen=self._pen_is_down,
+                c=_css(self._pen_colour), w=self._pensize)
+        self._x, self._y = float(x), float(y)
+
+    def forward(self, distance):
+        angle = math.radians(self._heading)
+        self._move_to(self._x + distance * math.cos(angle),
+                      self._y + distance * math.sin(angle))
+
+    def backward(self, distance):
+        self.forward(-distance)
+
+    def goto(self, x, y=None):
+        if y is None:
+            x, y = x
+        self._move_to(x, y)
+
+    def setx(self, x):
+        self._move_to(x, self._y)
+
+    def sety(self, y):
+        self._move_to(self._x, y)
+
+    def home(self):
+        self._move_to(0, 0)
+        self.setheading(0)
+
+    def circle(self, radius, extent=None, steps=None):
+        if extent is None:
+            extent = 360
+        if steps is None:
+            fraction = abs(extent) / 360
+            steps = 1 + int(min(11 + abs(radius) / 6.0, 59.0) * fraction)
+        step_angle = extent / steps
+        half_angle = 0.5 * step_angle
+        length = 2.0 * radius * math.sin(math.radians(half_angle))
+        if radius < 0:
+            length, step_angle, half_angle = -length, -step_angle, -half_angle
+        self.left(half_angle)
+        for _ in range(steps):
+            self.forward(length)
+            self.left(step_angle)
+        self.left(-half_angle)
+
+    # ----- turning -----
+    def _turn(self, degrees):
+        new_heading = (self._heading + degrees) % 360
+        _record("turn", id=self._id, h=new_heading, d=degrees)
+        self._heading = new_heading
+
+    def left(self, angle):
+        self._turn(angle)
+
+    def right(self, angle):
+        self._turn(-angle)
+
+    def setheading(self, to_angle):
+        difference = (to_angle - self._heading) % 360
+        if difference > 180:
+            difference -= 360
+        self._turn(difference)
+
+    # ----- where am I? -----
+    def xcor(self):
+        return self._x
+
+    def ycor(self):
+        return self._y
+
+    def position(self):
+        return (self._x, self._y)
+
+    def heading(self):
+        return self._heading
+
+    def distance(self, x, y=None):
+        if y is None:
+            x, y = x
+        return math.hypot(x - self._x, y - self._y)
+
+    # ----- pen and colours -----
+    def penup(self):
+        self._pen_is_down = False
+
+    def pendown(self):
+        self._pen_is_down = True
+
+    def isdown(self):
+        return self._pen_is_down
+
+    def pensize(self, width=None):
+        if width is None:
+            return self._pensize
+        self._pensize = width
+
+    def pencolor(self, *args):
+        if not args:
+            return self._pen_colour
+        colour = _colour_from_args(args)
+        css = _css(colour)
+        self._pen_colour = colour
+        self._state(pen=css)
+
+    def fillcolor(self, *args):
+        if not args:
+            return self._fill_colour
+        colour = _colour_from_args(args)
+        css = _css(colour)
+        self._fill_colour = colour
+        self._state(fill=css)
+
+    def color(self, *args):
+        if not args:
+            return self._pen_colour, self._fill_colour
+        if len(args) == 2:
+            self.pencolor(args[0])
+            self.fillcolor(args[1])
+        else:
+            colour = _colour_from_args(args)
+            self.pencolor(colour)
+            self.fillcolor(colour)
+
+    def dot(self, size=None, *color):
+        if size is not None and not isinstance(size, (int, float)):
+            color = (size,) + color
+            size = None
+        if size is None:
+            size = max(self._pensize + 4, 2 * self._pensize)
+        colour = _colour_from_args(color) if color else self._pen_colour
+        _record("dot", id=self._id, x=self._x, y=self._y, size=size, c=_css(colour))
+
+    def write(self, arg, move=False, align="left", font=("Arial", 8, "normal")):
+        _record("write", id=self._id, x=self._x, y=self._y, text=str(arg),
+                align=align, font=list(font), c=_css(self._pen_colour))
+
+    # ----- how the turtle looks -----
+    def shape(self, name=None):
+        if name is None:
+            return self._shape
+        if name not in _SHAPES:
+            raise TurtleGraphicsError(f"There is no shape named {name}")
+        self._shape = name
+        self._state(shape=name)
+
+    def speed(self, speed=None):
+        if speed is None:
+            return self._speed
+        speed = _SPEEDS.get(speed, speed)
+        speed = int(round(speed)) if 0.5 < speed < 10.5 else 0
+        self._speed = speed
+        self._state(speed=speed)
+
+    def hideturtle(self):
+        self._visible = False
+        self._state(visible=False)
+
+    def showturtle(self):
+        self._visible = True
+        self._state(visible=True)
+
+    def isvisible(self):
+        return self._visible
+
+    # Short names, as in the real turtle module
+    fd = forward
+    bk = back = backward
+    lt = left
+    rt = right
+    seth = setheading
+    pos = position
+    setpos = setposition = goto
+    pu = up = penup
+    pd = down = pendown
+    width = pensize
+    ht = hideturtle
+    st = showturtle
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        raise AttributeError(
+            f"'Turtle' object has no attribute '{name}' "
+            "(this browser version of turtle only supports the basic drawing commands)"
+        )
+
+
+Pen = Turtle
+
+
+def colormode(cmode=None):
+    return Screen().colormode(cmode)
+
+
+def done():
+    pass
+
+
+mainloop = exitonclick = done
+
+
+def __getattr__(name):
+    # Lets turtle.forward(100) etc. drive a default turtle, like the real module.
+    global _default_turtle
+    if not name.startswith("_") and hasattr(Turtle, name):
+        if _default_turtle is None:
+            _default_turtle = Turtle()
+        return getattr(_default_turtle, name)
+    if not name.startswith("_") and hasattr(_Screen, name):
+        return getattr(Screen(), name)
+    raise AttributeError(f"module 'turtle' has no attribute '{name}'")
+</script>
+
+<script>
+  // The Python file to run. Change this if your project file has another name.
+  const PYTHON_FILE = "main.py";
+
+  const RUNNER = `
+import sys, types, json, traceback
+shim = types.ModuleType("turtle")
+shim.__file__ = "turtle.py"
+exec(compile(SHIM_SOURCE, "turtle.py", "exec"), shim.__dict__)
+sys.modules["turtle"] = shim
+error = None
+try:
+    exec(compile(USER_SOURCE, FILE_NAME, "exec"), {"__name__": "__main__"})
+except BaseException:
+    kind, value, tb = sys.exc_info()
+    error = "".join(traceback.format_exception(kind, value, tb.tb_next))
+json.dumps({"events": shim._events, "error": error})
+`;
+
+  const stage = document.getElementById("stage");
+  const drawCanvas = document.getElementById("drawing");
+  const spriteCanvas = document.getElementById("sprites");
+  const dctx = drawCanvas.getContext("2d");
+  const sctx = spriteCanvas.getContext("2d");
+  const statusEl = document.getElementById("status");
+  const errorEl = document.getElementById("error");
+  const againButton = document.getElementById("again");
+
+  let W = 600;
+  let H = 600;
+  let pyodide = null;
+  let userCode = "";
+  let frameId = null;
+
+  // Turtle shapes, using the same outlines as the real turtle module.
+  const circlePoints = Array.from({ length: 20 }, (_, k) => {
+    const a = (k / 20) * 2 * Math.PI;
+    return [10 * Math.cos(a), 10 * Math.sin(a)];
+  });
+  const SHAPES = {
+    classic: [[0, 0], [-5, -9], [0, -7], [5, -9]],
+    arrow: [[-10, 0], [10, 0], [0, 10]],
+    turtle: [[0, 16], [-2, 14], [-1, 10], [-4, 7], [-7, 9], [-9, 8], [-6, 5], [-7, 1],
+             [-5, -3], [-8, -6], [-6, -8], [-4, -5], [0, -7], [4, -5], [6, -8], [8, -6],
+             [5, -3], [7, 1], [6, 5], [9, 8], [7, 9], [4, 7], [1, 10], [2, 14]],
+    circle: circlePoints,
+    square: [[10, -10], [10, 10], [-10, 10], [-10, -10]],
+    triangle: [[10, -5.77], [0, 11.55], [-10, -5.77]],
+  };
+
+  // Turtle coordinates have (0, 0) in the middle and y going up.
+  const px = (x) => W / 2 + x;
+  const py = (y) => H / 2 - y;
+
+  function resize(width, height) {
+    W = width;
+    H = height;
+    const ratio = window.devicePixelRatio || 1;
+    for (const canvas of [drawCanvas, spriteCanvas]) {
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      canvas.getContext("2d").setTransform(ratio, 0, 0, ratio, 0, 0);
+    }
+    stage.style.maxWidth = width + "px";
+  }
+
+  function drawLine(x1, y1, x2, y2, colour, width) {
+    dctx.strokeStyle = colour;
+    dctx.lineWidth = width;
+    dctx.lineCap = "round";
+    dctx.beginPath();
+    dctx.moveTo(px(x1), py(y1));
+    dctx.lineTo(px(x2), py(y2));
+    dctx.stroke();
+  }
+
+  function drawTurtles(turtles) {
+    sctx.clearRect(0, 0, W, H);
+    for (const t of Object.values(turtles)) {
+      if (!t.visible) continue;
+      const angle = ((t.h - 90) * Math.PI) / 180;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      sctx.beginPath();
+      SHAPES[t.shape].forEach(([sx, sy], k) => {
+        const x = px(t.x + sx * cos - sy * sin);
+        const y = py(t.y + sx * sin + sy * cos);
+        if (k === 0) sctx.moveTo(x, y);
+        else sctx.lineTo(x, y);
+      });
+      sctx.closePath();
+      sctx.fillStyle = t.fill;
+      sctx.fill();
+      sctx.strokeStyle = t.pen;
+      sctx.lineWidth = 1;
+      sctx.stroke();
+    }
+  }
+
+  // Replays the recorded turtle steps, a few per animation frame.
+  function play(events) {
+    return new Promise((resolve) => {
+      cancelAnimationFrame(frameId);
+      resize(600, 600);
+      stage.style.background = "white";
+      const turtles = {};
+      let i = 0;
+      let animation = null;
+      let tracerOn = true;
+
+      function animateMove(t, ev) {
+        const startX = t.x;
+        const startY = t.y;
+        const distance = Math.hypot(ev.x - startX, ev.y - startY);
+        const steps = Math.max(1, Math.ceil(distance / (t.speed * 3)));
+        let n = 0;
+        return () => {
+          n += 1;
+          const done = n >= steps;
+          const nx = done ? ev.x : startX + ((ev.x - startX) * n) / steps;
+          const ny = done ? ev.y : startY + ((ev.y - startY) * n) / steps;
+          if (ev.pen) drawLine(t.x, t.y, nx, ny, ev.c, ev.w);
+          t.x = nx;
+          t.y = ny;
+          return done;
+        };
+      }
+
+      function animateTurn(t, ev) {
+        const startHeading = t.h;
+        const steps = Math.max(1, Math.ceil(Math.abs(ev.d) / (t.speed * 6)));
+        let n = 0;
+        return () => {
+          n += 1;
+          const done = n >= steps;
+          t.h = done ? ev.h : startHeading + (ev.d * n) / steps;
+          return done;
+        };
+      }
+
+      // Runs one step. Returns how much of a frame it used up.
+      function run(ev) {
+        const t = turtles[ev.id];
+        switch (ev.t) {
+          case "new":
+            turtles[ev.id] = { x: 0, y: 0, h: 0, visible: ev.visible, shape: ev.shape,
+                               pen: ev.pen, fill: ev.fill, speed: ev.speed };
+            return 0;
+          case "state":
+            Object.assign(t, ev.s);
+            return 0;
+          case "move":
+            if (tracerOn && t.speed > 0) { animation = animateMove(t, ev); return 0; }
+            if (ev.pen) drawLine(t.x, t.y, ev.x, ev.y, ev.c, ev.w);
+            t.x = ev.x;
+            t.y = ev.y;
+            return tracerOn ? 0.25 : 0;
+          case "turn":
+            if (tracerOn && t.speed > 0) { animation = animateTurn(t, ev); return 0; }
+            t.h = ev.h;
+            return tracerOn ? 0.1 : 0;
+          case "dot":
+            dctx.fillStyle = ev.c;
+            dctx.beginPath();
+            dctx.arc(px(ev.x), py(ev.y), ev.size / 2, 0, 2 * Math.PI);
+            dctx.fill();
+            return tracerOn ? 0.5 : 0;
+          case "write": {
+            const [family = "Arial", size = 8, style = "normal"] = ev.font;
+            dctx.font = `${style === "normal" ? "" : style} ${size}pt ${family}`;
+            dctx.textAlign = ev.align;
+            dctx.textBaseline = "alphabetic";
+            dctx.fillStyle = ev.c;
+            dctx.fillText(ev.text, px(ev.x), py(ev.y));
+            return tracerOn ? 0.5 : 0;
+          }
+          case "bg":
+            stage.style.background = ev.c;
+            return 0;
+          case "setup":
+            resize(ev.w, ev.h);
+            return 0;
+          case "title":
+            document.title = ev.text;
+            return 0;
+          case "tracer":
+            tracerOn = ev.n !== 0;
+            return 0;
+          case "update":
+            return 1;
+        }
+        return 0;
+      }
+
+      function frame() {
+        let budget = 1;
+        while (budget > 0) {
+          if (animation) {
+            if (animation()) animation = null;
+            break;
+          }
+          if (i >= events.length) break;
+          budget -= run(events[i]);
+          i += 1;
+        }
+        drawTurtles(turtles);
+        if (animation || i < events.length) {
+          frameId = requestAnimationFrame(frame);
+        } else {
+          frameId = null;
+          resolve();
+        }
+      }
+
+      frameId = requestAnimationFrame(frame);
+    });
+  }
+
+  async function paint() {
+    againButton.disabled = true;
+    errorEl.textContent = "";
+    statusEl.textContent = "Painting...";
+    try {
+      pyodide.globals.set("USER_SOURCE", userCode);
+      const result = JSON.parse(pyodide.runPython(RUNNER));
+      if (result.error) errorEl.textContent = result.error;
+      await play(result.events);
+      statusEl.textContent = result.error
+        ? "The program stopped with an error:"
+        : "Done! Click Paint again for new colours.";
+    } catch (err) {
+      statusEl.textContent = "Something went wrong:";
+      errorEl.textContent = String(err);
+    }
+    againButton.disabled = false;
+  }
+
+  async function main() {
+    resize(600, 600);
+    try {
+      const response = await fetch(PYTHON_FILE);
+      if (!response.ok) throw new Error(`Couldn't load ${PYTHON_FILE} (HTTP ${response.status}).`);
+      userCode = await response.text();
+      pyodide = await loadPyodide();
+      pyodide.globals.set("SHIM_SOURCE", document.getElementById("turtle-shim").textContent);
+      pyodide.globals.set("FILE_NAME", PYTHON_FILE);
+      await paint();
+    } catch (err) {
+      statusEl.textContent = "Something went wrong:";
+      let message = String(err);
+      if (location.protocol === "file:") {
+        message += "\n\nBrowsers won't load " + PYTHON_FILE + " from a page opened as a file. " +
+                   "Open it through GitHub Pages or VS Code's Live Server instead.";
+      }
+      errorEl.textContent = message;
+    }
+  }
+
+  againButton.addEventListener("click", paint);
+  main();
+</script>
+</body>
+</html>
