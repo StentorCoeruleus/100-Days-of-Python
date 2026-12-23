@@ -51,4 +51,4 @@ Each project's README has full instructions.
 
 ## About Me
 
-I'm working towards becoming a full-stack developer, building my skills in Python, HTML and CSS alongside my current role in a medical laboratory. This repository is updated as I progress through the course.
+I'm building my skills in Python alongside my current role in a medical laboratory. This repository is updated as I progress through the course.
