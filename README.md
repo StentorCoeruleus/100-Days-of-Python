@@ -21,6 +21,8 @@ I'm teaching myself Python as part of my move into software development. Each pr
 | 16 | [Coffee Machine (OOP)](Day%2016) | Intermediate section: classes and objects, attributes and methods, importing classes from modules, reading documentation | [▶️ Play](https://stentorcoeruleus.github.io/100-Days-of-Python/Day%2016/) |
 | 17 | [Quiz Game](Day%2017) | Intermediate section: creating your own classes, `__init__` and attributes, methods, building a list of objects | [▶️ Play](https://stentorcoeruleus.github.io/100-Days-of-Python/Day%2017/) |
 | 18 | [Hirst Painting](Day%2018) | Intermediate section: turtle graphics, RGB tuples and `colormode(255)`, installing a package with pip, extracting colours with colorgram | [▶️ Play](https://stentorcoeruleus.github.io/100-Days-of-Python/Day%2018/) |
+| 19 | [Etch-a-Sketch](Day%2019) | Intermediate section: event listeners, higher-order functions, passing functions as inputs, `onkey()` and `onkeypress()` | [▶️ Play](https://stentorcoeruleus.github.io/100-Days-of-Python/Day%2019/Etch%20a%20Sketch%20Project/) |
+| 19 | [Turtle Race](Day%2019) | Intermediate section: multiple instances of a class, object state, lists of objects, validating input | [▶️ Play](https://stentorcoeruleus.github.io/100-Days-of-Python/Day%2019/Turtle%20Race%20Project/) |
 
 ---
 
